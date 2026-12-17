@@ -10,13 +10,13 @@
 // Copyright (c) 2026 Peiikai): dark green panels, gold accents, the tab bar with L / R or Q / E, the window over a
 // dimmed game, two-pane option rows (option_rows.cpp).
 //
-// fastball: MLB's pages (Graphics, Display, Game, Sound, Controls, Advanced) over the settings this port reads,
-// with TotK's performance overlay (F10) and its Advanced helpers; English text only. TotK's translated catalog, its
-// mods, cheats, amiibo and key binding pages and its TotK-only rows (resolution patches, shadows, DLSS, HDR, frame
-// limit, motion, mouse) are not ported. F1, or
-// Minus and Plus together on the pad (Back and Start, hid.c), open and close it; B or Esc close it. While it is open the
-// game keeps running and gets an idle controller (hid.c). Changes apply at once and go into mlb.cfg (cfg_save).
-// Closed, it costs one atomic load per present on top of the F12 capture check (gfx_stubs.c mlb_capture_tick).
+// fastball: MLB's pages (Graphics, Display, Game, Diamond Dynasty, Sound, Controls, Advanced) over the settings this
+// port reads, with TotK's performance overlay (F10) and its Advanced helpers; English text only. TotK's translated
+// catalog, its mods, cheats, amiibo and key binding pages and its TotK-only rows (resolution patches, shadows, DLSS,
+// HDR, frame limit, motion, mouse) are not ported. F1, or Minus and Plus together on the pad (Back and Start, hid.c),
+// open and close it; B or Esc close it. While it is open the game keeps running and gets an idle controller (hid.c).
+// Changes apply at once and go into mlb.cfg (cfg_save). Closed, it costs one atomic load per present on top of the F12
+// capture check (gfx_stubs.c mlb_capture_tick).
 #include <atomic>
 #include <math.h>
 #include <stdio.h>
@@ -671,9 +671,9 @@ static void tab_game(float scale) {
     opt_end();
 }
 
-// ---- Diamond Dynasty: the packages server (tools/packages, ddbridge.py) reads these from mlb.cfg when it starts with
-// the game, so each applies after a restart. They need the setup's Diamond Dynasty option, which adds the packages
-// server (MLB_OFFLINE_PACKAGES) and the card list.
+// ---- fastball: Diamond Dynasty. The packages server (tools/packages, ddbridge.py) reads these from mlb.cfg when it
+// starts with the game, so each applies after a restart. They need the setup's Diamond Dynasty option, which adds the
+// packages server (MLB_OFFLINE_PACKAGES) and the card list.
 static void tab_dd(float scale) {
     const char *no_server = cfg_bool("OFFLINE_PACKAGES") ? nullptr
                           : "Needs the setup's Diamond Dynasty option (Road to the Show packages with Diamond Dynasty)";
@@ -846,7 +846,8 @@ static void restart_confirm(void) {
 }
 
 static void reset_all(void) {
-    // Every key but DIAMOND_DYNASTY: the setup's option turned it on (its default, off, would take Diamond Dynasty away)
+    // fastball: every key but DIAMOND_DYNASTY: the setup's option turned it on (its default, off, would take Diamond
+    // Dynasty away)
     const char *keys[N_MENU_KEYS];
     int n = 0;
     for (const char *k : kMenuKeys)
