@@ -30,7 +30,7 @@ In the game: **F1, Diamond Dynasty**. Each applies after a restart (the server r
 | Max Stubs (`MLB_DD_MAX_STUBS`) | off | the wallet always shows 9,999,999 Stubs and buying never lowers it |
 | Unlock all cards (`MLB_DD_UNLOCK_ALL_CARDS`) | off | any card can go in a squad without owning it |
 | Unlock all stadiums (`MLB_DD_UNLOCK_ALL_STADIUMS`) | on | every stadium can be picked for Diamond Dynasty games |
-| Unlock all equipment and unlockables (`MLB_DD_UNLOCK_ALL_COSMETICS`) | on | every bat skin, pair of socks, icon and banner in the game files is owned |
+| Unlock all equipment and unlockables (`MLB_DD_UNLOCK_ALL_COSMETICS`) | on | every bat skin, pair of socks, icon, banner, uniform, stadium sound and home run call in the game files is owned |
 
 Two more, for testing, only in `mlb.cfg`: `MLB_DD_SHORT_QUEST_GAMES=1` (Diamond Quest stadium games last one inning)
 and `MLB_DD_TRACE=1` (every request and reply saved in `profile\offline-packages\dd-trace\`).
@@ -47,13 +47,20 @@ those cards zoomed), rosters put in the game's cache and never downloaded.
   who wear Stance socks.
 - **Player gear**: each player wears his own batting gloves, wristbands, sleeves, elbow guard, eye black and socks.
   His fielding glove, shoes and glasses aren't in what the game reads for Diamond Dynasty players.
+- **Uniforms**: Uniform Selection's MLB/MiLB lists hold every kit in the game's uniform list (home, road, alternates,
+  City Connect, throwbacks), each pickable for Home or Road; the created Custom kits work as before.
+- **Team details**: Name and Details keeps the team's name, abbreviation, location, colours and the announcers'
+  Location and Name calls (the game's own lists of recorded places and nicknames).
+- **Audio unlockables**: every stadium sound (named as theshow.com sells them) for the stadium sound rows, and the
+  home run and No Doubt home run calls for the commentary rows, all with preview. Four calls the game can't play from
+  that screen are left out.
 
 ## Known limitations
 
 - The squad editor's comparison panel shows the pitcher rows (0s) for hitters, and the Build tab's rating boxes stay
   blank: both are filled by the game's own code from data not found yet.
 - Captains, Player Updates and level-up popups aren't served.
-- A few bat skins have no picture. Audio unlockables aren't there.
+- A few bat skins have no picture.
 
 ## FAQ
 

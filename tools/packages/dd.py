@@ -704,11 +704,26 @@ class DiamondDynasty:
         node(response, 'hash', **flags)
 
     def team_attrs(self):
-        return dict(self.state['team'], id=TEAM_ID, is_logo_approved='true', has_dh=1,
-                    onramp_step=0, is_competent=1, wins=0, losses=0,
-                    # Switch 1.0.20 (main+0x8c6758): a uniform team id equal to the team's own id means the
-                    # created team's uniform (the game stores 10000); 0 is Baltimore's.
-                    home_uniform_team_id=TEAM_ID, away_uniform_team_id=TEAM_ID, **self.team_item_slots())
+        attrs = dict(self.state['team'], id=TEAM_ID, is_logo_approved='true', has_dh=1,
+                     onramp_step=0, is_competent=1, wins=0, losses=0,
+                     # Switch 1.0.20 (main+0x8c6758): a uniform team id equal to the team's own id means the
+                     # created team's uniform (the game stores 10000); 0 is Baltimore's.
+                     home_uniform_team_id=TEAM_ID, away_uniform_team_id=TEAM_ID, **self.team_item_slots())
+        attrs.update(self.picked_uniform_teams())
+        return attrs
+
+    def picked_uniform_teams(self):
+        """The uniforms picked on the Uniform Selection screen. arena_team.update_uniform_id sends home/away_uniform_id
+        as a 64-bit value: a team slot alone (that team's own kit) or four 16-bit fields, low first, team slot and the
+        MLBUNIS ids of jersey, pants and cap (trace 20261217-155430: Akron 71, Copa 1340/1340/1340). The arena_team
+        reader (main+0x8c6758) takes <side>_uniform_team_id as that same 64-bit value; the team's own id becomes 10000,
+        the created uniform."""
+        out = {}
+        for side in ('home', 'away'):
+            uid = self.state['team'].get(f'{side}_uniform_id')
+            if isinstance(uid, int) and 0 <= uid != 10000:
+                out[f'{side}_uniform_team_id'] = uid
+        return out
 
     def team_item_slots(self):
         """Fastball port: the team's equipped bat skin and socks. The game setup reader (arena_team.view_by_team,
@@ -719,6 +734,29 @@ class DiamondDynasty:
             if fields.get('slot_type_id') in (0, 14):
                 slots[f'item_slot_{fields["slot_type_id"]}'] = fields['id']
         return slots
+
+    TEAM_TEXT = {'name': 24, 'location': 24, 'abbreviation': 4}
+    TEAM_NUMBERS = ('primary_hue', 'primary_saturation', 'primary_brightness', 'secondary_hue',
+                    'secondary_saturation', 'secondary_brightness', 'tertiary_hue', 'tertiary_saturation',
+                    'tertiary_brightness', 'audio_comm_location', 'audio_comm_name')
+
+    def edit_team(self, response, params):
+        """Fastball port: Name and Details (arena_team.edit_team): name, abbreviation, location, the three colours
+        and the announcer's Location / Name audio (ids from arena_audio.view)."""
+        state = deepcopy(self.state)
+        team = state['team']
+        for key, limit in self.TEAM_TEXT.items():
+            value = params.get(key)
+            if isinstance(value, str) and 0 < len(value.strip()) <= limit and all(ord(ch) >= 32 for ch in value):
+                team[key] = value.strip()
+        for key in self.TEAM_NUMBERS:
+            try:
+                team[key] = max(0, int(params[key]))
+            except (KeyError, TypeError, ValueError):
+                pass
+        if state != self.state:
+            self.save(state)
+        node(response, 'arena_team', **self.team_attrs())
 
     def update_uniform(self, response, params):
         state = deepcopy(self.state)
@@ -1552,6 +1590,8 @@ class DiamondDynasty:
         elif route == 'arena_squad.content_season_check':
             node(response, 'info', current_szn=1, is_squad_eligible=1)
             node(node(response, 'squads'), 'squad', index=0, name=self.state['team']['name'], is_szn_squad=1)
+        elif route == 'arena_team.edit_team':
+            self.edit_team(response, params)
         elif route in ('arena_team.update_uniform', 'arena_team.update_uniform_id'):
             self.update_uniform(response, params)
         elif route in ('arena_squad.assign_player', 'arena_squad.swap_position', 'arena_squad.swap_player'):

@@ -432,8 +432,40 @@ class Cosmetics(DiamondDynasty):
         rtts.mkdir(parents=True, exist_ok=True)
         (rtts / 'INVENTORYDATA.XML').write_bytes(b'<inventory>\r\n\t<items>\r\n\t\t<item id="1" type_id="2"/>\r\n'
                                                  b'\t</items>\r\n</inventory>\r\n')
+        unis = romfs / 'FRONTEND' / 'UNIFORMS'
+        unis.mkdir(parents=True)
+        akron = [dict(teamabb='AKR', gameid=71, assetname=a, id=i, home_away=h, hideInFE=0, dpy_name=d,
+                      teamname='Akron Rubberducks') for a, i, h, d in
+                 (('home', 385, 1, 'Home'), ('away', 386, 0, 'Road'), ('alt1', 1250, 1, 'Alternate 1'),
+                  ('copa', 1340, 1, 'Copa'))]
+        bp = dict(teamabb='AKR', gameid=71, assetname='bph', id=9999, home_away=1, hideInFE=1, dpy_name='BP')
+        (unis / 'MLBUNIS.JSON').write_bytes(json.dumps({'uniforms': akron + [bp]}).encode('utf-8-sig'))
+        (live / 'UNI_AKR-ALT1.WEBP').write_bytes(b'RIFF')
+        audio = romfs / 'NSW' / 'AUDIO'
+        audio.mkdir(parents=True)
+        (audio / 'STADIUMSFX.KEY').write_bytes(
+            b'<SAMPLEFILES>\r\n<SAMPLEFILE value="101">Unlockables\\63 Airplane.wav</SAMPLEFILE>\r\n'
+            b'<SAMPLEFILE value="166">Unlockables\\132_Juuuust a bit outside.wav</SAMPLEFILE>\r\n</SAMPLEFILES>')
+        (audio / 'STADIUMSFX.CTL').write_bytes(b'SCTL')
+        (audio / 'PXP.KEY').write_bytes(
+            b'<SAMPLEFILE value="44312" script="Adios pelota!">BS\\Play By Play\\Home Run Result\\Unlockable For '
+            b'Approval\\PBP_HRResult_Unlockable_038.wav</SAMPLEFILE>\r\n'
+            b'<SAMPLEFILE value="44291" script="Swing, and that one&apos;s hammered. Deep drive. Way back there! '
+            b'Buh-bye.">BS\\Play By Play\\Hit Call\\No Doubt HR\\Unlockable For Approval\\'
+            b'PBP_HC_HomeRun_AIO_Unlockable_046.wav</SAMPLEFILE>\r\n')
+        common = romfs / 'FRONTEND' / 'COMMON'
+        common.mkdir(parents=True)
+        (common / 'CUSTOMTEAMAUDIO.XML').write_bytes(
+            b'<?xml version="1.0" encoding="utf-16"?>\r\n<root><status><id>0</id><message>OK</message></status>'
+            b'<response><teams total="2"><team name="Mariners" index="2129" /><team name="Sounders" index="2297" />'
+            b'</teams><locations total="1"><location name="Seattle" index="1167" /></locations></response></root>')
         import dd_cosmetics
         dd_cosmetics._CACHE.clear()
+        dd_cosmetics._UNIS.clear()
+        dd_cosmetics._SOUNDS.clear()
+        dd_cosmetics._CALLS.clear()
+        import ddbridge
+        ddbridge._AUDIO.clear()
         self.srv.close()
         self.start()
         self.make_team()
@@ -448,9 +480,58 @@ class Cosmetics(DiamondDynasty):
         self.assertEqual([s.get('sock_type_id') for s in socks], [str(n) for n in range(1, 24)])
         self.assertEqual([b.get('servoy_equipment_id') for b in bats], ['130', '141'])
         everything = self.call('inventory.view_collection', filter_type='Unlockable').findall('items/item')
-        self.assertEqual(sorted(i.get('sub_category_id') for i in everything), ['10005', '10006'])
+        self.assertEqual(sorted(i.get('sub_category_id') for i in everything),
+                         ['10001', '10001', '10002', '10003', '10005', '10006'] + ['10008'] * 4)
         self.assertEqual(self.call('inventory.view_collection', filter_type='Unlockable',
-                                   filter_special='Stadium Sounds').findall('items/item'), [])
+                                   filter_special='Walk-up Music').findall('items/item'), [])
+
+    def test_uniform_selection_lists_every_kit_and_wears_the_pick(self):
+        kits = self.call('inventory.view_collection', filter_type='Unlockable', filter_special='Uniforms',
+                         filter_series='Default').findall('items/item')
+        self.assertEqual([(k.get('unlock_id'), k.get('unlock_id2')) for k in kits],
+                         [('71', '385'), ('71', '386'), ('71', '1250'), ('71', '1340')])   # not the hidden BP kit
+        self.assertEqual(kits[2].get('name'), 'Akron Rubberducks Alternate 1')
+        self.assertEqual(kits[2].get('sub_texture_name'), 'UNI_AKR-ALT1')
+        # What the game sends: a team slot alone, or team slot, jersey, pants and cap as 16-bit fields (Akron Copa)
+        packed = 71 | 1340 << 16 | 1340 << 32 | 1340 << 48
+        self.call('arena_team.update_uniform_id', home_uniform_id=packed, away_uniform_id=71)
+        team = self.call('arena_team.current').find('arena_team')
+        self.assertEqual(team.get('home_uniform_team_id'), str(packed))
+        self.assertEqual(team.get('away_uniform_team_id'), '71')
+        self.call('arena_team.update_uniform_id', home_uniform_id=packed, away_uniform_id=10000)
+        self.assertEqual(self.call('arena_team.current').find('arena_team').get('away_uniform_team_id'), '10001')
+
+    def test_stadium_sounds_are_owned_by_their_unlockable_index(self):
+        sounds = self.call('inventory.view_collection', filter_type='Unlockable', filter_special='Stadium Sounds',
+                           filter_series='Default').findall('items/item')
+        self.assertEqual([(s.get('unlock_id'), s.get('category_id'), s.get('sub_category_id')) for s in sounds],
+                         [('63', '10001', '10001'), ('132', '10001', '10001')])
+        self.assertEqual(sounds[0].get('name'), 'Airplane')
+        calls = self.call('inventory.view_collection', filter_type='Unlockable',
+                          filter_special='Home Run Calls').findall('items/item')
+        self.assertEqual(sorted((c.get('sub_category_id'), c.get('unlock_id'), c.get('name')) for c in calls),
+                         [('10002', '16', 'Buh Bye'), ('10003', '46', 'Adios Pelota!')])
+        owned = {i.get('id') for i in self.call('inventory.view').findall('items/item')}
+        self.assertTrue({'873063', '874046', '875016'} <= owned)     # unlocked on the Audio Unlockables screen
+        import dd_cosmetics
+        # the Audio Unlockables screen reads its rows from the catalog
+        catalog = '\n'.join(dd_cosmetics.catalog_lines(self.game_dir / 'game' / 'romfs'))
+        self.assertIn('sub_category_id="10001" sub_texture_name="" texture_name="" type_id="7" unlock_id="63"', catalog)
+        self.assertIn('sub_category_id="10003"', catalog)
+
+    def test_name_and_details_and_announcer_names_are_kept(self):
+        audio = self.call('arena_audio.view')
+        self.assertEqual([t.get('index') for t in audio.findall('teams/team')], ['2129', '2297'])
+        self.assertEqual(audio.find('locations/location').get('name'), 'Seattle')
+        self.call('arena_team.edit_team', arena_team_id=10001, name='Sounders', abbreviation='SBC',
+                  location='Salish', primary_hue=152, audio_comm_location=1167, audio_comm_name=2297)
+        team = self.call('arena_team.current').find('arena_team')
+        self.assertEqual((team.get('name'), team.get('abbreviation'), team.get('location')),
+                         ('Sounders', 'SBC', 'Salish'))
+        self.assertEqual((team.get('audio_comm_location'), team.get('audio_comm_name')), ('1167', '2297'))
+        self.call('arena_team.edit_team', arena_team_id=10001, name='', abbreviation='TOOLONG')
+        team = self.call('arena_team.current').find('arena_team')
+        self.assertEqual((team.get('name'), team.get('abbreviation')), ('Sounders', 'SBC'))
 
     def test_team_equipment_keeps_what_is_equipped(self):
         bat = self.call('inventory.view_collection', filter_type='Equipment', filter_special='Bat').find('items/item')
@@ -462,11 +543,11 @@ class Cosmetics(DiamondDynasty):
         import xml.etree.ElementTree as ET2
         path = self.game_dir / 'game' / 'romfs' / 'FRONTEND' / 'RTTS' / 'INVENTORYDATA.XML'
         items = ET2.fromstring(path.read_bytes()).findall('items/item')
-        self.assertEqual(len(items), 1 + 2 + 23)  # the game's own, 2 bat skins, 23 sock styles
+        self.assertEqual(len(items), 1 + 2 + 23 + 4)  # the game's own, 2 bat skins, 23 sock styles, 4 audio
         self.assertTrue(path.with_name('INVENTORYDATA.XML.dd-orig').exists())
         self.srv.close()
         self.start()                               # a second start leaves one block
-        self.assertEqual(len(ET2.fromstring(path.read_bytes()).findall('items/item')), 26)
+        self.assertEqual(len(ET2.fromstring(path.read_bytes()).findall('items/item')), 30)
         sock = self.call('inventory.view_collection', filter_type='Equipment', filter_special='Socks').find('items/item')
         self.call('arena_team.equip', item_id=sock.get('id'), item_slot=14)
         team = self.call('arena_team.view', squad_type=0).find('arena_team')

@@ -424,6 +424,27 @@ def dd_reply(name, params, report=None):
     return None if out is None else envelope(out)
 
 
+def owned_audio(doc):
+    """inventory.view (the owned items: id, quantity) plus the audio unlockables, with "unlock_all_cosmetics" on: the
+    Audio Unlockables screen lists them from the game's item catalog and locks any id missing here."""
+    if doc is None or ROMFS is None or not SETTINGS.get('unlock_all_cosmetics', True):
+        return doc
+    import dd_cosmetics
+    root = ET.fromstring(doc)
+    response = root.find('response')
+    if response is None:
+        return doc
+    items = response.find('items')
+    if items is None:
+        items = ET.SubElement(response, 'items')
+    have = {i.get('id') for i in items}
+    for item, fields in sorted(dd_cosmetics.catalogue(ROMFS).items()):
+        audio = fields['type_id'] == 7 and fields.get('category_id') == dd_cosmetics.SOUND_CATEGORY
+        if audio and str(item) not in have:
+            ET.SubElement(items, 'item', id=str(item), quantity='1', is_new='0', gid=str(item))
+    return ET.tostring(root, encoding='unicode')
+
+
 def merge(rtts_inner, dd_doc):
     """RTTS's inner <response> XML and Diamond Dynasty's whole document as one document. Children with the same tag
     at the top (<items>) are joined into one."""
@@ -513,7 +534,7 @@ def route(conn, name, params, blobs, rtts_fn):
     if name in ('inventory.view_packs', 'inventory.open_pack'):
         return None if rtts_pack_request(name, params) else dd_reply(name, params)
     if name == 'inventory.view':
-        return merge(plain(rtts_fn(conn, params)), dd_reply(name, params))
+        return merge(plain(rtts_fn(conn, params)), owned_audio(dd_reply(name, params)))
     if name == 'inventory.check_for_rewards':
         return None
     if name in ('mlb_game.view_post_game', 'mlb_game.view_post_game2'):
@@ -752,6 +773,26 @@ def active_build_name():
     return None
 
 
+def audio_lists():
+    """arena_audio.view: the announcer's recorded team nicknames and locations for Location Audio / Name Audio.
+    The game ships the answer itself as FRONTEND/COMMON/CUSTOMTEAMAUDIO.XML (<teams total><team name index/>,
+    <locations total><location name index/>; nicknames 2001+, places 1001+, the ids of CUSTOMTEAMNAMES.TDT and
+    CUSTOMTEAMLOCATIONS.TDT). arena_team.edit_team sends the picks back as audio_comm_name / audio_comm_location."""
+    if 'audio' not in _AUDIO:
+        _AUDIO['audio'] = '<response/>'
+        try:
+            text = (ROMFS / 'FRONTEND' / 'COMMON' / 'CUSTOMTEAMAUDIO.XML').read_bytes().decode('utf-8-sig')
+            response = ET.fromstring(text.split('?>', 1)[-1]).find('response')
+            if response is not None:
+                _AUDIO['audio'] = ET.tostring(response, encoding='unicode')
+        except (OSError, TypeError, ValueError, ET.ParseError) as e:
+            log(f'diamond dynasty: no announcer name lists ({e})')
+    return _AUDIO['audio']
+
+
+_AUDIO = {}
+
+
 def extra_reply(name, params):
     if DD is None or not DD.has_team:
         return None
@@ -764,6 +805,8 @@ def extra_reply(name, params):
         if name == 'arena_buy_stadiums.unlocked_stadiums' and SETTINGS.get('unlock_all_stadiums', True):
             return envelope('<response><stadiums>%s</stadiums></response>'
                             % ''.join(f'<stadium id="{i}"/>' for i in range(STADIUM_IDS)))
+        if name == 'arena_audio.view':
+            return envelope(audio_lists())
         if name == 'arena_cards.recently_earned':
             items = ET.Element('items')
             for fields in recent_cards():
