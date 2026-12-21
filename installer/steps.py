@@ -1,12 +1,14 @@
 """The setup's steps, and the bookkeeping that makes a fresh install, a resume and an update one rule.
 
-    check    always: the setup folder, the PC (AVX2, Vulkan), the game files and keys, free space
+    check    always: the setup folder, the PC (its CPU level, Vulkan), the game files and keys, free space
     exefs    the update's code (main, sdk, rtld, main.npdm) into <dest>/game/exefs, checked against its version's hashes
     romfs    the game's data (base + update, about 37 GB) into <dest>/game/romfs (tools/romfs_dump.py; resumable)
     build    lift the code to C (recomp/gen.py, with the version's code patches, tools/data/patches-<version>.txt) and
              compile it with the prebuilt runtime (tools/build.py) into mlb.exe
     equipment  optional: every Road to the Show equipment item, offline (tools/equipment); only shown when in play
     packages   optional: Road to the Show's Packages, offline (tools/packages, runtime/mlb/packages.c); the same
+    diamond_dynasty  optional: Diamond Dynasty offline on that server (tools/packages ddbridge.py, show26-pc's server):
+             MLB_DIAMOND_DYNASTY=1 and the public card list, card pictures and item lists from theshow.com
     finish   always: mlb.cfg, the shader translator, DLSS and FSR for the graphics card, shortcuts, a Ryujinx save (optional), clean up
 
 fastball-install.json in the install folder records each finished step with a key: a fingerprint of what its output
@@ -129,6 +131,13 @@ class Context:
         self.expected = self.pick_version()
         self.state = self.load_state()
 
+    @property
+    def cpu(self):
+        """The CPU level the game is built for here: 'v3' (AVX2), 'v2' (no AVX2) or None (too old to run it); --cpu v3
+        or v2 picks it instead (mlb.exe still refuses a level the CPU lacks: runtime/mlb/cpucheck.c)."""
+        forced = getattr(self.options, 'cpu', 'auto')
+        return forced if forced in ('v3', 'v2') else detect.cpu_level(self.layout, self.reporter.log)
+
     def pick_version(self):
         """tools/data/expected-<version>.json of the game version this install builds: the picked update's, else the
         installed code's, else the newest."""
@@ -239,9 +248,11 @@ class Check(Step):
         if missing:
             raise InstallError('The setup folder is incomplete (' + missing[0] + ' is missing). Unpack the whole '
                                'download again, into an empty folder.')
-        if not detect.avx2():
-            raise InstallError('This CPU has no AVX2. The port needs a CPU from about 2013 or later (Intel Haswell, '
-                               'AMD Zen or newer).')
+        if not ctx.cpu:
+            raise InstallError('This CPU is too old for the game: it needs SSE4.2 and POPCNT (Intel Core i 1st '
+                               'generation, AMD FX / Bulldozer or newer).')
+        if ctx.cpu == 'v2':
+            rep.log('check: this CPU has no AVX2: the game is built for x86-64-v2 (SSE4.2), which runs slower')
         if not detect.vulkan():
             raise InstallError('No Vulkan driver found (vulkan-1.dll). Install the latest driver for your graphics card.')
         # Portable: the game goes in a folder of its own inside the setup folder (MLBTS\ by default, as RecompLauncher
@@ -490,8 +501,11 @@ class Build(Step):
 
     def key(self, ctx):
         patches = ctx.layout.patches(ctx.expected['display_version'])
+        # the CPU level only when it is not the default, so v3 installs keep the key they had before the v2 build:
+        # an exe built for v3 on a PC without AVX2 (an install moved over, or one of a setup up to 0.2.1) is built again
         return fingerprint('build-1', ctx.layout.release, json.dumps(ctx.expected['exefs_sha256'], sort_keys=True),
-                           sha256_file(patches) if patches.is_file() else '')
+                           sha256_file(patches) if patches.is_file() else '',
+                           *([] if ctx.cpu in ('v3', None) else ['cpu-' + ctx.cpu]))
 
     def current(self, ctx, record):
         return (ctx.dest / 'mlb.exe').is_file()
@@ -522,8 +536,14 @@ class Build(Step):
             return False
 
         rep.progress(self.id, 'Compiling', force=True)
+        # the runtime library and the game code for the CPU's level (tools/build.py --cpu): v2 has no AVX2 and FMA
+        cpu = ctx.cpu or 'v3'
+        lib = lay.runtime_lib if cpu == 'v3' else lay.runtime_lib_v2
+        if not lib.is_file():
+            raise InstallError(f'The setup folder is incomplete ({lib} is missing). Unpack the whole download again, '
+                               'into an empty folder.')
         ctx.run_tool(self.id, py + [lay.tools / 'build.py', '--toolchain', lay.llvm, '--deps', lay.deps,
-                                   '--ninja', lay.ninja, '--runtime-lib', lay.runtime_lib, '--portable',
+                                   '--ninja', lay.ninja, '--runtime-lib', lib, '--cpu', cpu, '--portable',
                                    '--exefs', ctx.game / 'exefs', '--gen', gen, '--out', out], build_line)
         rep.progress(self.id, 'Copying the game into the install folder', force=True)
         for src in (out / 'mlb.exe', out / 'SDL3.dll', lay.xlate, lay.xlate.with_suffix('.id')):
@@ -535,7 +555,7 @@ class Build(Step):
             except PermissionError:
                 os.remove(tmp)
                 raise InstallError(f'{dst} is in use: close the game and run the setup again.') from None
-        return {}
+        return {'cpu': cpu}
 
 
 # ---- equipment ------------------------------------------------------------------------------------------------------
@@ -642,7 +662,8 @@ class Packages(Step):
         opt = ctx.options
         if getattr(opt, 'no_packages', False) or getattr(opt, 'no_equipment', False):
             return False
-        return bool(getattr(opt, 'packages', False) or (ctx.state['steps'].get(Packages.id) or {}).get('installed'))
+        return bool(getattr(opt, 'packages', False) or (ctx.state['steps'].get(Packages.id) or {}).get('installed')
+                    or DiamondDynasty.wanted(ctx))
 
     def installed(self, ctx):
         try:
@@ -663,7 +684,12 @@ class Packages(Step):
 
     def run(self, ctx):
         lay, rep, folder = ctx.layout, ctx.reporter, ctx.dest / 'packages'
+        # Diamond Dynasty's downloads (packages/content: the card list, card pictures and item lists, half an hour to
+        # fetch) stay through a reinstall of the folder
+        kept = ctx.dest / 'packages-content.keep'
         try:
+            if (folder / 'content').is_dir() and not kept.exists():
+                os.replace(folder / 'content', kept)
             if folder.exists():
                 shutil.rmtree(folder)
         except OSError as e:
@@ -675,8 +701,12 @@ class Packages(Step):
         rep.progress(self.id, 'Adding the local packages server', force=True)
         source = lay.tools / 'packages'
         folder.mkdir(parents=True)
-        for f in sorted(source.glob('*.py')) + [source / 'README.md']:
+        # the server's modules, its READMEs and licences, and Diamond Dynasty's download scripts (fetch-cards.bat ...)
+        for f in sorted({*source.glob('*.py'), *source.glob('*.md'), *source.glob('LICENSE-*.txt'),
+                         *source.glob('*.bat')}):
             shutil.copy2(f, folder / f.name)
+        if kept.is_dir():
+            os.replace(kept, folder / 'content')
         python = lay.python   # a checkout has no Python that can be copied: the game is told where the checkout's is
         if not lay.dev:
             python = folder / 'python' / 'python.exe'
@@ -694,6 +724,108 @@ class Packages(Step):
         rep.progress(self.id, 'Checking the server and making its certificate', force=True)
         ctx.run_tool(self.id, [python, '-I', '-X', 'utf8', folder / 'server.py', '--check', '--game', ctx.dest])
         set_cfg(ctx.dest / 'mlb.cfg', {'MLB_OFFLINE_PACKAGES': '1', 'MLB_PACKAGES_PYTHON': python if lay.dev else None})
+        return {'installed': True}
+
+
+# ---- diamond dynasty ------------------------------------------------------------------------------------------------
+
+class DiamondDynasty(Step):
+    """Optional: Diamond Dynasty without a connection, on the packages server (tools/packages: ddbridge.py and
+    show26-pc's Diamond Dynasty server, MIT). --diamond-dynasty turns it on (and the packages with it, which it runs on),
+    --no-diamond-dynasty off. On: MLB_DIAMOND_DYNASTY=1 in mlb.cfg, and MLB The Show 26's public card list, card
+    pictures and item lists downloaded from mlb26.theshow.com / cards.theshow.com into packages/content (the first time
+    about half an hour, the card pictures most of it; a later run fetches only what is missing). The game's own roster
+    files give the Live cards and CPU teams, so a download that fails leaves Diamond Dynasty playable with fewer cards
+    or pictures (a warning; fetch-cards.bat and fetch-cosmetics.bat in packages/ fetch again). The in-game menu's
+    Diamond Dynasty tab (F1) holds its options. Off keeps the player's team and the downloads (profile/offline-packages,
+    packages/content)."""
+    id, title = 'diamond_dynasty', 'Diamond Dynasty'
+
+    @staticmethod
+    def wanted(ctx):
+        opt = ctx.options
+        if any(getattr(opt, k, False) for k in ('no_diamond_dynasty', 'no_packages', 'no_equipment')):
+            return False
+        return bool(getattr(opt, 'diamond_dynasty', False)
+                    or (ctx.state['steps'].get(DiamondDynasty.id) or {}).get('installed'))
+
+    def installed(self, ctx):
+        # the key there with either value: the in-game menu (F1, Diamond Dynasty) may have turned it off
+        return (ctx.dest / 'packages' / 'ddbridge.py').is_file() and self.cfg_value(ctx) is not None
+
+    @staticmethod
+    def cfg_value(ctx):
+        """MLB_DIAMOND_DYNASTY's value in mlb.cfg, or None."""
+        try:
+            cfg = (ctx.dest / 'mlb.cfg').read_text(encoding='utf-8')
+        except OSError:
+            return None
+        m = re.search(r'^\s*(?:MLB_|TOTK_)?DIAMOND_DYNASTY\s*=\s*(\S*)\s*$', cfg, re.M | re.I)
+        return m.group(1) if m else None
+
+    def applies(self, ctx):
+        return self.wanted(ctx) or self.installed(ctx)
+
+    def key(self, ctx):
+        return fingerprint('diamond-dynasty-1', str(self.wanted(ctx)), ctx.layout.release)
+
+    def current(self, ctx, record):
+        return self.installed(ctx) == self.wanted(ctx) and (not self.wanted(ctx) or self.cards(ctx))
+
+    @staticmethod
+    def cards(ctx):
+        """The card list is there (card_import26.py's manifest)."""
+        return any((ctx.dest / 'packages' / 'content' / 'PPSA30630' / 'cards').glob('*.json'))
+
+    def run(self, ctx):
+        rep, folder = ctx.reporter, ctx.dest / 'packages'
+        if not self.wanted(ctx):
+            rep.progress(self.id, 'Turning Diamond Dynasty off', force=True)
+            set_cfg(ctx.dest / 'mlb.cfg', {'MLB_DIAMOND_DYNASTY': None})
+            return {'installed': False}
+        python = ctx.layout.python if ctx.layout.dev else folder / 'python' / 'python.exe'
+        stats = ctx.game / 'romfs' / 'FRONTEND' / 'STATS'
+        failed = []
+
+        def fetch(label, what, script, *args, needed=False):
+            """One download script of packages/ (as fetch-cards.bat runs it). -> True when it worked."""
+            rep.progress(self.id, label, force=True)
+            try:
+                ctx.run_tool(self.id, [python, '-X', 'utf8', folder / script, *args])
+                return True
+            except InstallError as e:
+                if needed:
+                    raise InstallError(f'Diamond Dynasty: the {what} could not be downloaded. Check the internet '
+                                       f'connection and run the setup again.\n{e}')
+                failed.append(what)
+                rep.log(f'diamond dynasty: {e}')
+                return False
+
+        fetch('Downloading the Diamond Dynasty card list (mlb26.theshow.com)', 'card list', 'card_import26.py',
+              needed=True)
+        fetch('Downloading the card pictures (about half an hour the first time)', 'card pictures', 'card_art26.py')
+        pillow = fetch('Adding the picture library (Pillow, from PyPI)', 'picture library', 'get_pillow.py')
+        if pillow:
+            fetch('Packing the card pictures for the game', 'packed card pictures', 'pack_card_art.py', stats)
+        fetch('Downloading the equipment and unlockables lists', 'item lists', 'fetch_cosmetics.py')
+        if pillow:
+            fetch("Matching the equipment pictures to the game's", 'equipment pictures', 'match_cosmetics.py',
+                  ctx.game / 'romfs')
+        # on when asked for now, or the first time; an update or a repair leaves what the in-game menu set
+        if getattr(ctx.options, 'diamond_dynasty', False) or self.cfg_value(ctx) is None:
+            set_cfg(ctx.dest / 'mlb.cfg', {'MLB_DIAMOND_DYNASTY': '1'})
+        # the server once, as the game will run it, now with Diamond Dynasty: it loads the cards and says how many
+        rep.progress(self.id, 'Checking Diamond Dynasty on the server', force=True)
+        said = []
+        ctx.run_tool(self.id, [python, '-I', '-X', 'utf8', folder / 'server.py', '--check', '--game', ctx.dest],
+                     on_line=lambda line: said.append(line) and False)
+        if not any('Diamond Dynasty with' in line for line in said):
+            raise InstallError('Diamond Dynasty did not start on the packages server (logs/packages-server.log in the '
+                               'install folder says why).\n' + '\n'.join(said[-4:]))
+        if failed:
+            rep.warning('Diamond Dynasty is on, but some downloads failed (' + ', '.join(failed) + '). It works with '
+                        'what it has; run the setup again, or fetch-cards.bat / fetch-cosmetics.bat in the '
+                        'packages folder, to fetch the rest.')
         return {'installed': True}
 
 
@@ -785,7 +917,7 @@ def shortcuts(exe, icon):
                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
 
 
-STEPS = (Check, ExeFS, RomFS, Build, Equipment, Packages, Finish)
+STEPS = (Check, ExeFS, RomFS, Build, Equipment, Packages, DiamondDynasty, Finish)
 
 
 def all_steps():

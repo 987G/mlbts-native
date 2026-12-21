@@ -342,6 +342,35 @@ static int shadow_scale_of(const nvn_texdesc *d, const TexVkFormat *f, uint32_t 
     return d->width * (uint32_t)scale <= most ? scale : 1;
 }
 
+// fastball: MLB_INSET_SCALE (1 to 8, default 1): the baserunner window (the diamond at the top right while batting) is
+// made this many times larger on each side. MLB draws its runners and field into a 128x128 RGBA8_SRGB target (6 levels)
+// with a 128x128 DEPTH32F depth target, 31 draws a frame, and the HUD stretches that picture to about 250x250 on the
+// 1080p layer (one draw), so it shows blocky at any internal resolution [C] (capture of frame 12882, 1.0.20,
+// 2026-12-19). The targets are GPU-only, so they take the shadow maps' path: passes into them scale the game's
+// viewports and scissors (pass_scale), copies scale their regions, and the HUD samples them with normalised
+// coordinates. Other GPU-only 128x128 targets of these two formats would be enlarged too; none was seen in play.
+static int inset_scale(void) {
+    static int scale = -1;
+    if (scale < 0) {
+        int s = cfg_int("MLB_INSET_SCALE");
+        s = s < 1 ? 1 : s > 8 ? 8 : s;
+        if (s > 1) rt_log("vk: baserunner window scale %d (%dx%d)", s, 128 * s, 128 * s);
+        scale = s;
+    }
+    return scale;
+}
+
+static int inset_scale_of(const nvn_texdesc *d, uint32_t samples, int mirrored) {
+    int scale = inset_scale();
+    if (scale == 1 || mirrored || samples > 1 || d->target != NVN_TEXTURE_TARGET_2D) return 1;
+    if (d->width != 128 || d->height != 128) return 1;
+    if (d->format != NVN_FORMAT_RGBA8_SRGB && d->format != NVN_FORMAT_DEPTH32F) return 1;
+    static volatile int32_t n_logged;
+    if (plat_inc32(&n_logged) <= 8)
+        rt_log("vk: baserunner window target fmt %#x levels %u enlarged %dx", d->format, d->levels, scale);
+    return scale;
+}
+
 // defer_init: the caller records the image's first transition (init_image or alias_copy).
 // fastball diagnosis (black faces): an address range whose texture creations and GPU writes are logged, the first
 // 300. MLB_WATCH=<hex address>[,<hex size>]; default: player #76's face texture of the exhibition match (0x163906800,
@@ -417,6 +446,7 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
     default: break;
     }
     int scale = shadow_scale_of(d, &f, d->samples > 1 ? (uint32_t)d->samples : 1, tex_mirrored(t));
+    if (scale == 1) scale = inset_scale_of(d, d->samples > 1 ? (uint32_t)d->samples : 1, tex_mirrored(t));
     w *= (uint32_t)scale, h *= (uint32_t)scale;
     uint32_t levels = umax(d->levels, 1), most = 1;
     for (uint32_t s = umax(umax(w, h), depth); s > 1; s >>= 1) most++;

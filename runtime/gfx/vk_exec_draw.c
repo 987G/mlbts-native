@@ -270,7 +270,7 @@ void vk_exec_dispatch_run_close(VkExec *ex) {
     run_m = NULL;
 }
 static void dispatch_run_mark(VkExec *ex, const GfxShader *cs, int chained, uint32_t x, uint32_t y, uint32_t z) {
-    if (!(rt_trace & RT_TRACE_PERF)) return;
+    if (!(rt_trace & RT_TRACE_PERF) && !vk_pass_marks_on) return;   // fastball: and the AMD breadcrumbs (vk_crumbs.c)
     if (!chained || !run_m || run_cb != ex->cb) {
         vk_exec_dispatch_run_close(ex);
         run_m = dispatch_mark(ex, cs, x, y, z);
@@ -3527,15 +3527,27 @@ static int mo_prev_block(int index, const p_bind_buf *u, VkDescriptorBufferInfo 
         skip = e && *e ? strtol(e, NULL, 16) : 1L << 9 | 1L << 11;
     }
     if (skip >> (index + 3) & 1) return 0;
+#if defined(__aarch64__)
+    uint64_t c0 = plat_counter();
+#else
     uint64_t c0 = __builtin_ia32_rdtsc();
+#endif
     int found = vk_mvprev_find(index, u->addr, u->size, &pa, &how);
+#if defined(__aarch64__)
+    uint64_t c1 = plat_counter();
+#else
     uint64_t c1 = __builtin_ia32_rdtsc();
+#endif
     MO.cyc[0] += c1 - c0, MO.ncyc++, MO.big += n;
     if (index >= 0 && index < 14) MO.lk[index][found ? how : MVPREV_NONE]++;
     if (!found || !vk_usnap_find(pa, n, LIM.ubo_align, out)) return 0;
     if (how == MVPREV_SELF) return 1;   // bound at the same address last frame: not written again
     const uint8_t *map = vk_usnap_map(), *cur = vk_usnap_bytes(u->addr, n);
+#if defined(__aarch64__)
+    uint64_t c2 = plat_counter();
+#else
     uint64_t c2 = __builtin_ia32_rdtsc();
+#endif
     MO.cyc[1] += c2 - c1;
     if (!cur) return 0;
     const uint8_t *old = map + out->offset;
@@ -3549,7 +3561,11 @@ static int mo_prev_block(int index, const p_bind_buf *u, VkDescriptorBufferInfo 
         return 1;
     }
     int r = mo_similar(cur, old, n, changed);
+#if defined(__aarch64__)
+    MO.cyc[2] += plat_counter() - c2;
+#else
     MO.cyc[2] += __builtin_ia32_rdtsc() - c2;
+#endif
     if (!r && index >= 0 && index < 14) MO.lk[index][4]++;
     return r;
 }

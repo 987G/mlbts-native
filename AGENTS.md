@@ -61,8 +61,16 @@ it). Retrain it after large replay changes (`tools/pgo.py`, `docs/runtime-port.m
 First-time setup (only for a fresh checkout): see `docs/runtime-port.md`. In short: extract the ExeFS and RomFS with
 `tools/romfs_dump.py` and the keys, then `recomp/gen.py`, `tools/fetch_deps.py` and `tools/build_xlate.py`.
 `mlb.exe` is locked while the game runs: the link fails then, so check `tasklist` first.
+CPUs without AVX2: `tools/build.py --cpu v2 --out work/build-v2` builds runtime and game code for x86-64-v2 (SSE4.2);
+the default is v3 (AVX2, FMA, BMI2). The setup picks the level from CPUID (`installer/detect.py` `cpu_level`) and links
+`libmlbrt.a` or `libmlbrt-v2.a`; `mlb.exe` checks the CPU before `main` (`runtime/mlb/cpucheck.c`). Runtime code must
+compile at both levels: AVX intrinsics, `target(...)` attributes or inline AVX assembly need an `#ifdef __AVX__`
+SSE path or a runtime CPU check; a v2 build refuses objects with instructions above v2 (`tools/check_isa.py`).
 Upscalers: `MLB_DLSS` needs `nvngx_dlss.dll` and `MLB_FSR` (FSR 3.1 / 4, `vk_ffx.c`) AMD's two DLLs next to `mlb.exe`;
 `tools/fetch_ffx.py` puts AMD's into `work/build`. Both are off by default and turned on in the F1 menu (Graphics).
+Linux (work in progress, `docs/linux.md`): `tools/build.py` run on Linux builds `mlb` from the `*_sdl.*` and
+`platform/linux.c` files instead of the Win32 ones. Code that polls keys goes through `runtime/gfx/keys.h`, not
+`GetAsyncKeyState`; anything Win32 in shared files stays behind `#ifdef _WIN32` or a `platform.h` call.
 
 Settings: `work/build/mlb.cfg`, one `KEY=VALUE` per line. Environment variables `MLB_<KEY>` (or `TOTK_<KEY>`) override
 it. The full list is the table in `runtime/mlb/cfg.c`; `main.c` turns `FRAME_QUEUE` and `REPLAY_ASYNC` on by default.
@@ -94,7 +102,7 @@ replace-and-assert is reliable.
 A release is a setup, never the game: **no `mlb.exe`, generated C, objects or anything else built from the game's code
 or data** goes into it. The player's PC extracts their own NSPs and builds `mlb.exe` with the bundled llvm-mingw and the
 prebuilt runtime library `libmlbrt.a` (`tools/build.py --toolchain ... --make-runtime-lib`, which contains no game
-code). `tools/make_release.py` builds from `git archive HEAD` (uncommitted work never ships) and refuses a folder that
+code; `libmlbrt-v2.a` with `--cpu v2`, for CPUs without AVX2). `tools/make_release.py` builds from `git archive HEAD` (uncommitted work never ships) and refuses a folder that
 fails the content check. The dev build stays MSVC; runtime code must also compile with llvm-mingw (no `__try`, no
 MSVC-only APIs): check with `tools/build.py --toolchain work/toolchain/llvm-mingw-20261020-ucrt-x86_64 --out
 work/build-mingw`. Details: `docs/release.md`.
@@ -116,6 +124,10 @@ updaters of setups 0.1.1 to 0.1.5 find and can start). The GitHub repository was
 (2026-11-22, before 0.2.0): GitHub redirects the old URLs, so the updaters of 0.1.x (which ask
 `repos/sam110411/mlbts-native`) still find new releases. Never create a repository named `mlbts-native` under the same
 account: that would end the redirect.
+
+Nightly builds (a snapshot of `dev` for players to test) are a pre-release under the single `nightly` tag, never
+"Latest", with one asset named `Fastball-nightly-<yyyymmdd>-<commit>-windows.zip` and no `VERSION` bump, so the
+launchers' updater never offers them: `docs/release.md`, "Nightly builds".
 
 ## Logs and crash reports
 
