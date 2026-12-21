@@ -284,7 +284,7 @@ static bool g_modal;            // a confirmation is open: B and Esc close it, n
 
 // Every setting the pages show, for "Reset all settings" (cfg_reset) and "Restart now".
 static const char *const kMenuKeys[] = {
-    "RENDER_SCALE", "UPSCALER", "SHARPNESS", "DLSS", "DLSS_PRESET", "FSR", "FSR_VERSION", "FSR_SHARPNESS", "AA", "AA_STRENGTH", "ANISO", "COLOR_PRESET", "COLOR_BRIGHTNESS", "COLOR_CONTRAST", "COLOR_SATURATION",
+    "RENDER_SCALE", "UPSCALER", "SHARPNESS", "DLSS", "DLSS_PRESET", "FSR", "FSR_VERSION", "FSR_SHARPNESS", "AA", "AA_STRENGTH", "ANISO", "INSET_SCALE", "COLOR_PRESET", "COLOR_BRIGHTNESS", "COLOR_CONTRAST", "COLOR_SATURATION",
     "COLOR_GAMMA", "FULLSCREEN", "WINDOW_SIZE", "VK_PRESENT", "FPS_LIMIT", "ASPECT", "GPU_INDEX", "PERF_OVERLAY", "FRAME_QUEUE",
     "ASSUME_FOCUS", "KEEP_TUTORIALS", "RTTS_AUTOSAVE", "WALKUP_LIGHT", "WALKUP_LEADERS", "VOLUME", "PAD_MAP", "PAD_PLAYERS", "PROMPTS", "RUMBLE", "RUMBLE_STRENGTH", "STICK_DEADZONE", "LSTICK_DEADZONE",
     "RSTICK_DEADZONE", "ASYNC_PREEMPT", "REPLAY_ASYNC", "PIPE_WAIT", "PIPE_SKIP", "LIB_PREBUILD",
@@ -495,6 +495,13 @@ static void tab_graphics(float scale) {
                     "Anisotropic filtering: the grass, the infield dirt and the stands seen at a shallow angle stay "
                     "sharp into the distance instead of blurring. Game: the level the game asks for, as on the Switch. "
                     "Higher levels cost a little GPU time.");
+    // fastball: MLB_INSET_SCALE, vk_texture.c inset_scale_of
+    static const char *const inset[] = {"1", "2", "4"};
+    static const char *const inset_names[] = {"Game (128 x 128)", "2x (256 x 256)", "4x (512 x 512)"};
+    opt_choice_list("INSET_SCALE", "Baserunner window", inset, inset_names, 3,
+                    "The size the baserunner window (the diamond at the top right while batting) is drawn at. The "
+                    "game draws it at 128 x 128 and stretches it, so the runners look blocky at any internal "
+                    "resolution. 2x matches its size on screen at 1080p; 4x is the sharpest. Costs next to nothing.");
     rows_color();
     opt_end();
 }
