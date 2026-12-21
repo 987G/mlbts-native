@@ -108,14 +108,16 @@ update only rebuilds.
    normal game, x86-64-v2 (SSE4.2, POPCNT) a slower one for CPUs without AVX2, anything older is refused; a Vulkan
    driver is installed; the NSPs are MLB The Show 26 and its 1.0.20 or 1.0.15 update (`cnmt.xml` in the NSP, else the
    ticket's name);
-   `prod.keys` has a `header_key`; free space (37 GB less what is already extracted, plus 2 GB; 2 GB next to the
+   `prod.keys` has a `header_key` (a `.nup` instead: it holds the base game and one of those updates, and no keys are
+   asked for); free space (37 GB less what is already extracted, plus 2 GB; 2 GB next to the
    setup for the build).
 2. **ExeFS**: the update's code into `game/exefs`, checked against `tools/data/expected-<version>.json`. The
    version is the picked update's, else the installed code's, else the newest (`Context.pick_version`).
 3. **RomFS**: `tools/romfs_dump.py --extract-all --progress`: base plus update, IVFC-checked (a failure stops the
    setup: damaged files), resumable. `game/romfs.version` names the update the data belongs to (none: 1.0.15, from
    setups before 1.0.20 support); another version's data is removed first, because the extraction skips files that
-   are there at their size.
+   are there at their size. From a `.nup`: `tools/nup_dump.py --extract-all --progress` (the base game's RomFS with
+   the update's laid over it, each file checked against its SHA-256), and ExeFS reads the update's code from it too.
 4. **Build**: `recomp/gen.py` into the setup's `temp/`, then `tools/build.py --toolchain llvm --runtime-lib
    runtime/libmlbrt.a --cpu v3 --portable --exefs game/exefs` (the game version comes from main's hash; on a CPU
    without AVX2 `runtime/libmlbrt-v2.a --cpu v2`, and the step's key holds the level, so the same folder on another
@@ -231,7 +233,7 @@ Things to watch:
 
 ## Not yet
 
-- XCI and NSZ input: `tools/romfs_dump.py` reads NSP files only.
+- XCI and NSZ input: `tools/romfs_dump.py` reads NSP files only (and `tools/nup_dump.py` `.nup` packages).
 - Preparing the shaders at install: the game translates them while playing, so the first matches stutter while the
   cache fills.
 - One language (English) in the setup window.
@@ -241,7 +243,7 @@ Things to watch:
 [RecompLauncher](https://recomplauncher.com) installs and updates the port from the GitHub releases. `recomplauncher.json`
 at the repository root is copied into each release (`tools/make_release.py`) and tells it how:
 
-- Easy Setup asks for the base NSP, the update NSP and prod.keys, then runs the setup without a window:
+- Easy Setup asks for the game and the update (.nup, or NSPs with prod.keys), then runs the setup without a window:
   `python/python.exe -m installer --base ... --update ... --keys ... --dest "{install}/MLBTS" --launcher`.
 - `--launcher` prints `progress <0..1> <text>` lines instead of the JSON events (`installer/events.py` ProgressLines), ends
   the tools if the launcher stops the setup (`installer/cli.py`), and allows the install folder inside the setup

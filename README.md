@@ -16,7 +16,7 @@ host runtime that stands in for the Switch's operating system, GPU API and audio
 
 ## Status
 
-Playable offline. The game boots, the menus work, and Exhibition, Road to the Show and Franchise run at 60 fps on the
+Playable offline. The game boots, the menus work, and Exhibition, Road to the Show and Franchise run at 100+ fps on the
 development machine (Ryzen 5 5600X, RTX 3060 Ti, Windows 11).
 
 **Scope:** offline play only (exhibition, Road to the Show, Franchise, menus, local saves). Online play and Diamond
@@ -38,7 +38,8 @@ Everything stays in that folder: the game goes into `MLBTS\`, and deleting the f
 `Fastball.exe --fullscreen --fps-limit 120` (`MLBTS\mlb.exe --help` lists every setting).
 
 The download contains no part of the game. The setup builds the game on your PC from your own files: the base game and
-the 1.0.20 update (or 1.0.15) as NSP files dumped from your Switch, and your `prod.keys`. It needs about 40 GB free. To update the
+the 1.0.20 update (or 1.0.15) as NSP files dumped from your Switch, and your `prod.keys`; or one `.nup` of the game with
+that update in it (made from your own dump with the [NUP tool](https://github.com/a55uka/nup)), which needs no keys. It needs about 40 GB free. To update the
 port, press **Download and update** when the setup offers it (it checks once a day), or start a newer setup and press
 **Update**; your game files, saves and settings stay. How the setup works and how a
 release is made: [docs/release.md](docs/release.md).
