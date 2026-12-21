@@ -619,3 +619,18 @@ class GameSettings(unittest.TestCase):
                                                            'unlock_all_cards': False, 'trace': True})
             (install / 'mlb.cfg').write_text('FULLSCREEN=1\n', encoding='utf-8')
             self.assertEqual(ddbridge.cfg_settings(data), {})
+
+
+class CardSeries(unittest.TestCase):
+    """Cards from a series the site has not listed yet show as a listed one and keep their own name."""
+    SERIES = {'All': -1, 'Live': 1337, 'Milestone': 10022, '2026 Topps Update Series Baseball': 10073}
+
+    def test_unlisted_series_borrow_a_listed_id(self):
+        import card_import26 as imp
+        self.assertEqual(imp.display_series('Live', self.SERIES), 'Live')
+        self.assertEqual(imp.display_series('2026 Topps Chrome Update Series Baseball', self.SERIES),
+                         '2026 Topps Update Series Baseball')
+        self.assertEqual(imp.display_series('Brand New Series', self.SERIES), 'Milestone')
+        for name, series in (('All', self.SERIES), ('Live', {'Milestone': 10022}), ('X', {'Live': 1337})):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                imp.display_series(name, series)
