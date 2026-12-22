@@ -159,14 +159,41 @@ static void audout_pull(void *user, float *dst, uint32_t total) {
     }
 }
 
-// Opens the output once. Without a device the service still answers and every buffer is reported played at once, so the
-// game's audio thread keeps recycling instead of stalling (the same choice audio_mixer.c makes).
+// fastball: without a device, a silent stand-in takes the device's place: it pulls the ring at the output rate, so
+// buffers come back in real time and the release event keeps firing after Start. Reporting every buffer played at
+// once is not enough: MLB queues 8 buffers before Start, clears the event that came with them and then waits for good
+// (the boot stopped at "Sony Interactive Entertainment presents" on a PC with no playback device).
+#define NULL_DEVICE_PERIOD_NS 5000000ull
+static void null_device(void *arg) {
+    (void)arg;
+    static float scratch[2 * AUDOUT_MAX_FRAME];
+    uint64_t start = plat_now_ns(), pulled = 0;
+    for (;;) {
+        plat_sleep_ns(NULL_DEVICE_PERIOD_NS);
+        uint64_t t = plat_now_ns() - start;
+        uint64_t due = t / 1000000000ull * AUDOUT_RATE + t % 1000000000ull * AUDOUT_RATE / 1000000000ull;
+        if (due - pulled > AUDOUT_RATE / 10) pulled = due - AUDOUT_RATE / 10;   // after a long stall, no catch-up burst
+        while (pulled < due) {
+            uint32_t n = due - pulled > AUDOUT_MAX_FRAME ? AUDOUT_MAX_FRAME : (uint32_t)(due - pulled);
+            audout_pull(NULL, scratch, n);
+            pulled += n;
+        }
+    }
+}
+
+static void null_device_start(void) {
+    if (plat_thread_spawn(null_device, NULL, "audout null device", 0)) out.device_ok = 1;
+    else rt_log("audout: the silent stand-in device did not start: buffers are recycled at once");
+}
+
+// Opens the output once. Without a device the service still answers, and a silent stand-in plays the buffers.
 static void out_open(void) {
     if (out.opened) return;
     out.opened = 1;
     const char *mode = cfg_get("TOTK_AUDIO");
     if ((mode && !strcmp(mode, "none")) || cfg_get("TOTK_AUDIO_OFF")) {
-        rt_log("audout: TOTK_AUDIO=none: buffers are recycled without a device");
+        rt_log("audout: TOTK_AUDIO=none: buffers are played silently, in real time");
+        null_device_start();
         return;
     }
     // fastball: WASAPI in place of SDL_OpenAudioDeviceStream
@@ -175,7 +202,8 @@ static void out_open(void) {
     out.stream = audio_out_open(AUDOUT_RATE, AUDOUT_CHANNELS, audout_pull, NULL, &period, name, sizeof name, err,
                                 sizeof err);
     if (!out.stream) {
-        rt_log("audout: no output device (%s): buffers are recycled without sound", err);
+        rt_log("audout: no output device (%s): buffers are played silently, in real time", err);
+        null_device_start();
         return;
     }
     out.device_ok = 1;
